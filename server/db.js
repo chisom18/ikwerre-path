@@ -75,6 +75,73 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS email_tokens_user_purpose_idx
     ON email_tokens(user_id, purpose);
+
+  CREATE TABLE IF NOT EXISTS course_units (
+    id INTEGER PRIMARY KEY,
+    title TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS course_words (
+    id INTEGER PRIMARY KEY,
+    unit_id INTEGER NOT NULL REFERENCES course_units(id) ON DELETE CASCADE,
+    ikwerre TEXT NOT NULL,
+    english TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS history_chapters (
+    id INTEGER PRIMARY KEY,
+    chapter_number INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    period TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS history_content (
+    id INTEGER PRIMARY KEY,
+    chapter_id INTEGER NOT NULL REFERENCES history_chapters(id) ON DELETE CASCADE,
+    paragraph_index INTEGER NOT NULL DEFAULT 0,
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS stories (
+    id INTEGER PRIMARY KEY,
+    title_english TEXT NOT NULL,
+    title_ikwerre TEXT,
+    summary TEXT,
+    moral_lesson TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS story_paragraphs (
+    id INTEGER PRIMARY KEY,
+    story_id INTEGER NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+    paragraph_index INTEGER NOT NULL DEFAULT 0,
+    speaker TEXT,
+    ikwerre TEXT NOT NULL,
+    english TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS proverbs (
+    id INTEGER PRIMARY KEY,
+    ikwerre TEXT NOT NULL,
+    english TEXT NOT NULL,
+    meaning TEXT,
+    theme TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
 `);
 
 const userColumns = new Set(

@@ -1,5 +1,4 @@
 const PROGRESS_KEY = 'ikwerre_path_v5';
-const COURSE_KEY = 'ikw_course';
 
 let hasAccountSession = false;
 let progressSaveQueue = Promise.resolve();
@@ -183,29 +182,184 @@ export async function loadAdminSummary() {
   return request('/api/admin/summary');
 }
 
-export function loadCourse(fallback) {
-  try {
-    return localStorage.getItem(COURSE_KEY) || fallback;
-  } catch (error) {
-    console.error('Could not read course content from browser storage.', error);
-    return fallback;
-  }
+/* ===== PUBLIC: COURSE UNITS & WORDS ===== */
+
+export async function loadCourseUnits() {
+  return request('/api/course-units');
 }
 
-export function saveCourse(course) {
-  try {
-    localStorage.setItem(COURSE_KEY, course);
-  } catch (error) {
-    console.error('Could not save course content to browser storage.', error);
-    reportError('Course content could not be saved on this device.');
-  }
+export async function loadCourseWords(unitId) {
+  const url = unitId !== undefined ? `/api/course-words?unitId=${unitId}` : '/api/course-words';
+  return request(url);
 }
 
-export function resetCourse() {
-  try {
-    localStorage.removeItem(COURSE_KEY);
-  } catch (error) {
-    console.error('Could not reset course content in browser storage.', error);
-    reportError('Course content could not be reset on this device.');
-  }
+/* ===== ADMIN: COURSE UNITS ===== */
+
+export async function loadAdminUnits() {
+  return request('/api/admin/course-units');
+}
+
+export async function saveAdminUnit({ title, sortOrder }) {
+  return request('/api/admin/course-units', {
+    method: 'POST',
+    body: JSON.stringify({ title, sortOrder }),
+  });
+}
+
+export async function updateAdminUnit(id, { title, sortOrder }) {
+  return request(`/api/admin/course-units/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify({ title, sortOrder }),
+  });
+}
+
+export async function deleteAdminUnit(id) {
+  return request(`/api/admin/course-units/${id}`, { method: 'DELETE' });
+}
+
+/* ===== ADMIN: COURSE WORDS ===== */
+
+export async function loadAdminWords(unitId) {
+  const url = unitId !== undefined
+    ? `/api/admin/course-words?unitId=${unitId}`
+    : '/api/admin/course-words';
+  return request(url);
+}
+
+export async function saveAdminWord({ unitId, ikwerre, english, sortOrder }) {
+  return request('/api/admin/course-words', {
+    method: 'POST',
+    body: JSON.stringify({ unitId, ikwerre, english, sortOrder }),
+  });
+}
+
+export async function updateAdminWord(id, { unitId, ikwerre, english, sortOrder }) {
+  return request(`/api/admin/course-words/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify({ unitId, ikwerre, english, sortOrder }),
+  });
+}
+
+export async function deleteAdminWord(id) {
+  return request(`/api/admin/course-words/${id}`, { method: 'DELETE' });
+}
+
+/* ===== ADMIN: HISTORY CHAPTERS ===== */
+
+export async function loadAdminHistoryChapters() {
+  return request('/api/admin/history-chapters');
+}
+
+export async function saveAdminHistoryChapter({ chapterNumber, title, period }) {
+  return request('/api/admin/history-chapters', {
+    method: 'POST',
+    body: JSON.stringify({ chapterNumber, title, period }),
+  });
+}
+
+export async function updateAdminHistoryChapter(id, { chapterNumber, title, period }) {
+  return request(`/api/admin/history-chapters/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify({ chapterNumber, title, period }),
+  });
+}
+
+export async function deleteAdminHistoryChapter(id) {
+  return request(`/api/admin/history-chapters/${id}`, { method: 'DELETE' });
+}
+
+/* ===== ADMIN: HISTORY CONTENT ===== */
+
+export async function loadAdminHistoryContent(chapterId) {
+  return request(`/api/admin/history-content?chapterId=${chapterId}`);
+}
+
+export async function saveAdminHistoryContent({ chapterId, paragraphIndex, content }) {
+  return request('/api/admin/history-content', {
+    method: 'POST',
+    body: JSON.stringify({ chapterId, paragraphIndex, content }),
+  });
+}
+
+export async function updateAdminHistoryContent(id, { chapterId, paragraphIndex, content }) {
+  return request(`/api/admin/history-content/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify({ chapterId, paragraphIndex, content }),
+  });
+}
+
+export async function deleteAdminHistoryContent(id) {
+  return request(`/api/admin/history-content/${id}`, { method: 'DELETE' });
+}
+
+/* ===== ADMIN: STORIES ===== */
+
+export async function loadAdminStories() {
+  return request('/api/admin/stories');
+}
+
+export async function saveAdminStory({ titleEnglish, titleIkwerre, summary, moralLesson }) {
+  return request('/api/admin/stories', {
+    method: 'POST',
+    body: JSON.stringify({ titleEnglish, titleIkwerre, summary, moralLesson }),
+  });
+}
+
+export async function updateAdminStory(id, { titleEnglish, titleIkwerre, summary, moralLesson }) {
+  return request(`/api/admin/stories/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify({ titleEnglish, titleIkwerre, summary, moralLesson }),
+  });
+}
+
+export async function deleteAdminStory(id) {
+  return request(`/api/admin/stories/${id}`, { method: 'DELETE' });
+}
+
+/* ===== ADMIN: STORY PARAGRAPHS ===== */
+
+export async function loadAdminStoryParagraphs(storyId) {
+  return request(`/api/admin/story-paragraphs?storyId=${storyId}`);
+}
+
+export async function saveAdminStoryParagraph({ storyId, paragraphIndex, speaker, ikwerre, english }) {
+  return request('/api/admin/story-paragraphs', {
+    method: 'POST',
+    body: JSON.stringify({ storyId, paragraphIndex, speaker, ikwerre, english }),
+  });
+}
+
+export async function updateAdminStoryParagraph(id, { storyId, paragraphIndex, speaker, ikwerre, english }) {
+  return request(`/api/admin/story-paragraphs/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify({ storyId, paragraphIndex, speaker, ikwerre, english }),
+  });
+}
+
+export async function deleteAdminStoryParagraph(id) {
+  return request(`/api/admin/story-paragraphs/${id}`, { method: 'DELETE' });
+}
+
+/* ===== ADMIN: PROVERBS ===== */
+
+export async function loadAdminProverbs() {
+  return request('/api/admin/proverbs');
+}
+
+export async function saveAdminProverb({ ikwerre, english, meaning, theme }) {
+  return request('/api/admin/proverbs', {
+    method: 'POST',
+    body: JSON.stringify({ ikwerre, english, meaning, theme }),
+  });
+}
+
+export async function updateAdminProverb(id, { ikwerre, english, meaning, theme }) {
+  return request(`/api/admin/proverbs/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify({ ikwerre, english, meaning, theme }),
+  });
+}
+
+export async function deleteAdminProverb(id) {
+  return request(`/api/admin/proverbs/${id}`, { method: 'DELETE' });
 }

@@ -20,6 +20,12 @@ Run the API integration tests with `npm test`. Create a production frontend
 build with `npm run build`; `npm start` serves that build and the API from the
 same origin.
 
+The learning path is built from `course_units` and `course_words` in SQLite.
+Run `npm run seed` to add the starter course content; the seed command is
+idempotent and preserves existing records. In the owner admin panel, use
+**Units** and **Words** to manage the course. Changes are saved to the database
+and reloaded into the learning path.
+
 ## Paystack Premium
 
 Premium is NGN 3,000, recurring monthly. In the Paystack dashboard:
@@ -55,10 +61,8 @@ its password, and invalidates any existing sessions. The password is entered
 without echoing in a terminal. Public signup alone can never grant admin access.
 
 Restart the app, sign in with that account, open **Profile**, and select
-**Open admin dashboard** to see account totals, recent sign-ins, Premium totals,
-and reminder opt-ins.
-The first version is owner-only and read-only; customer-service roles and
-account actions are not enabled.
+**Open admin dashboard** to see account totals and manage course units and
+words. Customer-service roles and account actions are not enabled.
 
 ## Account email and password
 

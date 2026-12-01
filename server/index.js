@@ -128,7 +128,7 @@ app.use(express.urlencoded({ extended: false, limit: '10kb' }));
 
 const authRateLimit = rateLimit({
   windowMs: 15 * 60 * 1000,
-  limit: 10,
+  limit: 50,
   standardHeaders: 'draft-8',
   legacyHeaders: false,
   message: { error: 'Too many account attempts. Please wait and try again.' },
@@ -154,6 +154,12 @@ function requireAdmin(request, response, next) {
   });
 }
 
+function parseSortOrder(value, fallback = 0) {
+  if (value === undefined || value === null || value === '') return fallback;
+  const sortOrder = Number(value);
+  return Number.isSafeInteger(sortOrder) ? sortOrder : null;
+}
+
 function sendVerificationEmail(user) {
   const token = createEmailToken(user.id, 'verify_email');
   const url = emailActionUrl('/verify-email', token);
@@ -176,6 +182,31 @@ function sendPasswordResetEmail(user) {
 
 app.get('/api/health', (_request, response) => {
   response.json({ status: 'ok' });
+});
+
+/* ===== PUBLIC: COURSE UNITS ===== */
+
+app.get('/api/course-units', (_request, response) => {
+  const units = db
+    .prepare('SELECT * FROM course_units ORDER BY sort_order ASC, id ASC')
+    .all();
+  response.json({ units });
+});
+
+/* ===== PUBLIC: COURSE WORDS ===== */
+
+app.get('/api/course-words', (request, response) => {
+  const unitId = request.query.unitId;
+  if (unitId && !/^\d+$/.test(String(unitId))) {
+    response.status(400).json({ error: 'Invalid unitId.' });
+    return;
+  }
+  const words = unitId
+    ? db.prepare(
+        `SELECT * FROM course_words WHERE unit_id = ? ORDER BY sort_order ASC, id ASC`
+      ).all(Number(unitId))
+    : db.prepare('SELECT * FROM course_words ORDER BY unit_id, sort_order ASC, id ASC').all();
+  response.json({ words });
 });
 
 app.post('/api/auth/signup', authRateLimit, async (request, response, next) => {
@@ -515,6 +546,487 @@ app.get('/api/admin/summary', requireAdmin, (request, response) => {
     },
     recentUsers,
   });
+});
+
+/* ===== ADMIN: COURSE UNITS ===== */
+
+app.get('/api/admin/course-units', requireAdmin, (_request, response) => {
+  const units = db
+    .prepare('SELECT * FROM course_units ORDER BY sort_order ASC, id ASC')
+    .all();
+  response.json({ units });
+});
+
+app.post('/api/admin/course-units', requireAdmin, (request, response) => {
+  const title = typeof request.body.title === 'string' ? request.body.title.trim() : '';
+  const sortOrder = parseSortOrder(request.body.sortOrder);
+  if (!title || title.length > 120 || sortOrder === null) {
+    response.status(400).json({ error: 'Enter a unit title up to 120 characters and a valid sort order.' });
+    return;
+  }
+  const now = new Date().toISOString();
+  const result = db.prepare(
+    `INSERT INTO course_units (title, sort_order, created_at, updated_at)
+     VALUES (?, ?, ?, ?)`
+  ).run(title, sortOrder, now, now);
+  response.status(201).json({
+    unit: { id: Number(result.lastInsertRowid), title, sortOrder, created_at: now, updated_at: now },
+  });
+});
+
+app.put('/api/admin/course-units/:id', requireAdmin, (request, response) => {
+  const id = Number(request.params.id);
+  const title = typeof request.body.title === 'string' ? request.body.title.trim() : '';
+  const sortOrder = parseSortOrder(request.body.sortOrder, undefined);
+  if (!Number.isSafeInteger(id) || id < 1 || !title || title.length > 120 || sortOrder === null) {
+    response.status(400).json({ error: 'Enter a unit title up to 120 characters and a valid sort order.' });
+    return;
+  }
+  const now = new Date().toISOString();
+  const updates = [];
+  const values = [];
+  updates.push('title = ?'); values.push(title);
+  if (sortOrder !== undefined) { updates.push('sort_order = ?'); values.push(sortOrder); }
+  updates.push('updated_at = ?'); values.push(now);
+  values.push(id);
+  const result = db.prepare(
+    `UPDATE course_units SET ${updates.join(', ')} WHERE id = ?`
+  ).run(...values);
+  if (!result.changes) {
+    response.status(404).json({ error: 'Course unit not found.' });
+    return;
+  }
+  const updatedUnit = db.prepare(
+    'SELECT id, title, sort_order, created_at, updated_at FROM course_units WHERE id = ?'
+  ).get(id);
+  response.json({ unit: updatedUnit });
+});
+
+app.delete('/api/admin/course-units/:id', requireAdmin, (request, response) => {
+  const id = Number(request.params.id);
+  const result = db.prepare('DELETE FROM course_units WHERE id = ?').run(id);
+  if (!result.changes) {
+    response.status(404).json({ error: 'Course unit not found.' });
+    return;
+  }
+  response.sendStatus(204);
+});
+
+/* ===== ADMIN: COURSE WORDS ===== */
+
+app.get('/api/admin/course-words', requireAdmin, (request, response) => {
+  const unitId = request.query.unitId;
+  if (unitId && !/^\d+$/.test(String(unitId))) {
+    response.status(400).json({ error: 'Invalid unitId.' });
+    return;
+  }
+  const words = unitId
+    ? db.prepare(
+        `SELECT * FROM course_words WHERE unit_id = ? ORDER BY sort_order ASC, id ASC`
+      ).all(Number(unitId))
+    : db.prepare('SELECT * FROM course_words ORDER BY unit_id, sort_order ASC, id ASC').all();
+  response.json({ words });
+});
+
+app.post('/api/admin/course-words', requireAdmin, (request, response) => {
+  const unitId = Number(request.body.unitId);
+  const ikwerre = typeof request.body.ikwerre === 'string' ? request.body.ikwerre.trim() : '';
+  const english = typeof request.body.english === 'string' ? request.body.english.trim() : '';
+  if (!unitId || !ikwerre || !english) {
+    response.status(400).json({ error: 'unitId, ikwerre, and english are required.' });
+    return;
+  }
+  if (!Number.isSafeInteger(unitId) || unitId < 1 || ikwerre.length > 120 || english.length > 200) {
+    response.status(400).json({ error: 'Use a valid unit and course words within the allowed length.' });
+    return;
+  }
+  if (!db.prepare('SELECT id FROM course_units WHERE id = ?').get(unitId)) {
+    response.status(400).json({ error: 'Course unit not found.' });
+    return;
+  }
+  const sortOrder = parseSortOrder(request.body.sortOrder);
+  if (sortOrder === null) {
+    response.status(400).json({ error: 'Sort order must be a whole number.' });
+    return;
+  }
+  const now = new Date().toISOString();
+  const result = db.prepare(
+    `INSERT INTO course_words (unit_id, ikwerre, english, sort_order, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  ).run(unitId, ikwerre, english, sortOrder, now, now);
+  response.status(201).json({
+    word: { id: Number(result.lastInsertRowid), unitId, ikwerre, english, sortOrder, created_at: now, updated_at: now },
+  });
+});
+
+app.put('/api/admin/course-words/:id', requireAdmin, (request, response) => {
+  const id = Number(request.params.id);
+  const unitId = typeof request.body.unitId === 'number' ? request.body.unitId : undefined;
+  const ikwerre = typeof request.body.ikwerre === 'string' ? request.body.ikwerre.trim() : undefined;
+  const english = typeof request.body.english === 'string' ? request.body.english.trim() : undefined;
+  const sortOrder = parseSortOrder(request.body.sortOrder, undefined);
+  if (!Number.isSafeInteger(id) || id < 1) {
+    response.status(400).json({ error: 'Course word id is invalid.' });
+    return;
+  }
+  if (
+    (unitId !== undefined && (!Number.isSafeInteger(unitId) || unitId < 1)) ||
+    (ikwerre !== undefined && (!ikwerre || ikwerre.length > 120)) ||
+    (english !== undefined && (!english || english.length > 200)) ||
+    sortOrder === null
+  ) {
+    response.status(400).json({ error: 'Provide valid course word fields and a whole-number sort order.' });
+    return;
+  }
+  if (unitId !== undefined && !db.prepare('SELECT id FROM course_units WHERE id = ?').get(unitId)) {
+    response.status(400).json({ error: 'Course unit not found.' });
+    return;
+  }
+  const now = new Date().toISOString();
+  const updates = [];
+  const values = [];
+  if (unitId !== undefined) { updates.push('unit_id = ?'); values.push(unitId); }
+  if (ikwerre !== undefined) { updates.push('ikwerre = ?'); values.push(ikwerre); }
+  if (english !== undefined) { updates.push('english = ?'); values.push(english); }
+  if (sortOrder !== undefined) { updates.push('sort_order = ?'); values.push(sortOrder); }
+  updates.push('updated_at = ?'); values.push(now);
+  values.push(id);
+  const result = db.prepare(
+    `UPDATE course_words SET ${updates.join(', ')} WHERE id = ?`
+  ).run(...values);
+  if (!result.changes) {
+    response.status(404).json({ error: 'Course word not found.' });
+    return;
+  }
+  response.json({ word: { id, updated_at: now } });
+});
+
+app.delete('/api/admin/course-words/:id', requireAdmin, (request, response) => {
+  const id = Number(request.params.id);
+  const result = db.prepare('DELETE FROM course_words WHERE id = ?').run(id);
+  if (!result.changes) {
+    response.status(404).json({ error: 'Course word not found.' });
+    return;
+  }
+  response.sendStatus(204);
+});
+
+/* ===== ADMIN: HISTORY CHAPTERS ===== */
+
+app.get('/api/admin/history-chapters', requireAdmin, (_request, response) => {
+  const chapters = db
+    .prepare('SELECT * FROM history_chapters ORDER BY chapter_number ASC, id ASC')
+    .all();
+  response.json({ chapters });
+});
+
+app.post('/api/admin/history-chapters', requireAdmin, (request, response) => {
+  const chapterNumber = Number(request.body.chapterNumber);
+  const title = typeof request.body.title === 'string' ? request.body.title.trim() : '';
+  const period = typeof request.body.period === 'string' ? request.body.period.trim() : null;
+  if (!chapterNumber || !title) {
+    response.status(400).json({ error: 'chapterNumber and title are required.' });
+    return;
+  }
+  const now = new Date().toISOString();
+  const result = db.prepare(
+    `INSERT INTO history_chapters (chapter_number, title, period, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?)`
+  ).run(chapterNumber, title, period, now, now);
+  response.status(201).json({
+    chapter: { id: Number(result.lastInsertRowid), chapterNumber, title, period, created_at: now, updated_at: now },
+  });
+});
+
+app.put('/api/admin/history-chapters/:id', requireAdmin, (request, response) => {
+  const id = Number(request.params.id);
+  const chapterNumber = typeof request.body.chapterNumber === 'number' ? request.body.chapterNumber : undefined;
+  const title = typeof request.body.title === 'string' ? request.body.title.trim() : undefined;
+  const period = typeof request.body.period === 'string' ? request.body.period.trim() : null;
+  const now = new Date().toISOString();
+  const updates = [];
+  const values = [];
+  if (chapterNumber !== undefined) { updates.push('chapter_number = ?'); values.push(chapterNumber); }
+  if (title !== undefined) { updates.push('title = ?'); values.push(title); }
+  if (period !== undefined) { updates.push('period = ?'); values.push(period); }
+  updates.push('updated_at = ?'); values.push(now);
+  values.push(id);
+  const result = db.prepare(
+    `UPDATE history_chapters SET ${updates.join(', ')} WHERE id = ?`
+  ).run(...values);
+  if (!result.changes) {
+    response.status(404).json({ error: 'History chapter not found.' });
+    return;
+  }
+  response.json({ chapter: { id, updated_at: now } });
+});
+
+app.delete('/api/admin/history-chapters/:id', requireAdmin, (request, response) => {
+  const id = Number(request.params.id);
+  const result = db.prepare('DELETE FROM history_chapters WHERE id = ?').run(id);
+  if (!result.changes) {
+    response.status(404).json({ error: 'History chapter not found.' });
+    return;
+  }
+  response.sendStatus(204);
+});
+
+/* ===== ADMIN: HISTORY CONTENT ===== */
+
+app.get('/api/admin/history-content', requireAdmin, (request, response) => {
+  const chapterId = request.query.chapterId;
+  if (!chapterId || !/^\d+$/.test(String(chapterId))) {
+    response.status(400).json({ error: 'Valid chapterId is required.' });
+    return;
+  }
+  const content = db.prepare(
+    `SELECT * FROM history_content WHERE chapter_id = ? ORDER BY paragraph_index ASC, id ASC`
+  ).all(Number(chapterId));
+  response.json({ content });
+});
+
+app.post('/api/admin/history-content', requireAdmin, (request, response) => {
+  const chapterId = Number(request.body.chapterId);
+  const paragraphIndex = Number(request.body.paragraphIndex) || 0;
+  const content = typeof request.body.content === 'string' ? request.body.content.trim() : '';
+  if (!chapterId || !content) {
+    response.status(400).json({ error: 'chapterId and content are required.' });
+    return;
+  }
+  const now = new Date().toISOString();
+  const result = db.prepare(
+    `INSERT INTO history_content (chapter_id, paragraph_index, content, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?)`
+  ).run(chapterId, paragraphIndex, content, now, now);
+  response.status(201).json({
+    item: { id: Number(result.lastInsertRowid), chapterId, paragraphIndex, content, created_at: now, updated_at: now },
+  });
+});
+
+app.put('/api/admin/history-content/:id', requireAdmin, (request, response) => {
+  const id = Number(request.params.id);
+  const chapterId = typeof request.body.chapterId === 'number' ? request.body.chapterId : undefined;
+  const paragraphIndex = typeof request.body.paragraphIndex === 'number' ? request.body.paragraphIndex : undefined;
+  const content = typeof request.body.content === 'string' ? request.body.content.trim() : undefined;
+  const now = new Date().toISOString();
+  const updates = [];
+  const values = [];
+  if (chapterId !== undefined) { updates.push('chapter_id = ?'); values.push(chapterId); }
+  if (paragraphIndex !== undefined) { updates.push('paragraph_index = ?'); values.push(paragraphIndex); }
+  if (content !== undefined) { updates.push('content = ?'); values.push(content); }
+  updates.push('updated_at = ?'); values.push(now);
+  values.push(id);
+  const result = db.prepare(
+    `UPDATE history_content SET ${updates.join(', ')} WHERE id = ?`
+  ).run(...values);
+  if (!result.changes) {
+    response.status(404).json({ error: 'History content not found.' });
+    return;
+  }
+  response.json({ item: { id, updated_at: now } });
+});
+
+app.delete('/api/admin/history-content/:id', requireAdmin, (request, response) => {
+  const id = Number(request.params.id);
+  const result = db.prepare('DELETE FROM history_content WHERE id = ?').run(id);
+  if (!result.changes) {
+    response.status(404).json({ error: 'History content not found.' });
+    return;
+  }
+  response.sendStatus(204);
+});
+
+/* ===== ADMIN: STORIES ===== */
+
+app.get('/api/admin/stories', requireAdmin, (_request, response) => {
+  const stories = db.prepare('SELECT * FROM stories ORDER BY id DESC').all();
+  response.json({ stories });
+});
+
+app.post('/api/admin/stories', requireAdmin, (request, response) => {
+  const titleEnglish = typeof request.body.titleEnglish === 'string' ? request.body.titleEnglish.trim() : '';
+  const titleIkwerre = typeof request.body.titleIkwerre === 'string' ? request.body.titleIkwerre.trim() : null;
+  const summary = typeof request.body.summary === 'string' ? request.body.summary.trim() : null;
+  const moralLesson = typeof request.body.moralLesson === 'string' ? request.body.moralLesson.trim() : null;
+  if (!titleEnglish) {
+    response.status(400).json({ error: 'titleEnglish is required.' });
+    return;
+  }
+  const now = new Date().toISOString();
+  const result = db.prepare(
+    `INSERT INTO stories (title_english, title_ikwerre, summary, moral_lesson, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  ).run(titleEnglish, titleIkwerre, summary, moralLesson, now, now);
+  response.status(201).json({
+    story: { id: Number(result.lastInsertRowid), titleEnglish, titleIkwerre, summary, moralLesson, created_at: now, updated_at: now },
+  });
+});
+
+app.put('/api/admin/stories/:id', requireAdmin, (request, response) => {
+  const id = Number(request.params.id);
+  const titleEnglish = typeof request.body.titleEnglish === 'string' ? request.body.titleEnglish.trim() : undefined;
+  const titleIkwerre = typeof request.body.titleIkwerre === 'string' ? request.body.titleIkwerre.trim() : null;
+  const summary = typeof request.body.summary === 'string' ? request.body.summary.trim() : null;
+  const moralLesson = typeof request.body.moralLesson === 'string' ? request.body.moralLesson.trim() : null;
+  const now = new Date().toISOString();
+  const updates = [];
+  const values = [];
+  if (titleEnglish !== undefined) { updates.push('title_english = ?'); values.push(titleEnglish); }
+  if (titleIkwerre !== undefined) { updates.push('title_ikwerre = ?'); values.push(titleIkwerre); }
+  if (summary !== undefined) { updates.push('summary = ?'); values.push(summary); }
+  if (moralLesson !== undefined) { updates.push('moral_lesson = ?'); values.push(moralLesson); }
+  updates.push('updated_at = ?'); values.push(now);
+  values.push(id);
+  const result = db.prepare(
+    `UPDATE stories SET ${updates.join(', ')} WHERE id = ?`
+  ).run(...values);
+  if (!result.changes) {
+    response.status(404).json({ error: 'Story not found.' });
+    return;
+  }
+  response.json({ story: { id, updated_at: now } });
+});
+
+app.delete('/api/admin/stories/:id', requireAdmin, (request, response) => {
+  const id = Number(request.params.id);
+  const result = db.prepare('DELETE FROM stories WHERE id = ?').run(id);
+  if (!result.changes) {
+    response.status(404).json({ error: 'Story not found.' });
+    return;
+  }
+  response.sendStatus(204);
+});
+
+/* ===== ADMIN: STORY PARAGRAPHS ===== */
+
+app.get('/api/admin/story-paragraphs', requireAdmin, (request, response) => {
+  const storyId = request.query.storyId;
+  if (!storyId || !/^\d+$/.test(String(storyId))) {
+    response.status(400).json({ error: 'Valid storyId is required.' });
+    return;
+  }
+  const paragraphs = db.prepare(
+    `SELECT * FROM story_paragraphs WHERE story_id = ? ORDER BY paragraph_index ASC, id ASC`
+  ).all(Number(storyId));
+  response.json({ paragraphs });
+});
+
+app.post('/api/admin/story-paragraphs', requireAdmin, (request, response) => {
+  const storyId = Number(request.body.storyId);
+  const paragraphIndex = Number(request.body.paragraphIndex) || 0;
+  const speaker = typeof request.body.speaker === 'string' ? request.body.speaker.trim() : null;
+  const ikwerre = typeof request.body.ikwerre === 'string' ? request.body.ikwerre.trim() : '';
+  const english = typeof request.body.english === 'string' ? request.body.english.trim() : '';
+  if (!storyId || !ikwerre || !english) {
+    response.status(400).json({ error: 'storyId, ikwerre, and english are required.' });
+    return;
+  }
+  const now = new Date().toISOString();
+  const result = db.prepare(
+    `INSERT INTO story_paragraphs (story_id, paragraph_index, speaker, ikwerre, english, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run(storyId, paragraphIndex, speaker, ikwerre, english, now, now);
+  response.status(201).json({
+    paragraph: { id: Number(result.lastInsertRowid), storyId, paragraphIndex, speaker, ikwerre, english, created_at: now, updated_at: now },
+  });
+});
+
+app.put('/api/admin/story-paragraphs/:id', requireAdmin, (request, response) => {
+  const id = Number(request.params.id);
+  const storyId = typeof request.body.storyId === 'number' ? request.body.storyId : undefined;
+  const paragraphIndex = typeof request.body.paragraphIndex === 'number' ? request.body.paragraphIndex : undefined;
+  const speaker = typeof request.body.speaker === 'string' ? request.body.speaker.trim() : null;
+  const ikwerre = typeof request.body.ikwerre === 'string' ? request.body.ikwerre.trim() : undefined;
+  const english = typeof request.body.english === 'string' ? request.body.english.trim() : undefined;
+  const now = new Date().toISOString();
+  const updates = [];
+  const values = [];
+  if (storyId !== undefined) { updates.push('story_id = ?'); values.push(storyId); }
+  if (paragraphIndex !== undefined) { updates.push('paragraph_index = ?'); values.push(paragraphIndex); }
+  if (speaker !== undefined) { updates.push('speaker = ?'); values.push(speaker); }
+  if (ikwerre !== undefined) { updates.push('ikwerre = ?'); values.push(ikwerre); }
+  if (english !== undefined) { updates.push('english = ?'); values.push(english); }
+  updates.push('updated_at = ?'); values.push(now);
+  values.push(id);
+  const result = db.prepare(
+    `UPDATE story_paragraphs SET ${updates.join(', ')} WHERE id = ?`
+  ).run(...values);
+  if (!result.changes) {
+    response.status(404).json({ error: 'Story paragraph not found.' });
+    return;
+  }
+  response.json({ paragraph: { id, updated_at: now } });
+});
+
+app.delete('/api/admin/story-paragraphs/:id', requireAdmin, (request, response) => {
+  const id = Number(request.params.id);
+  const result = db.prepare('DELETE FROM story_paragraphs WHERE id = ?').run(id);
+  if (!result.changes) {
+    response.status(404).json({ error: 'Story paragraph not found.' });
+    return;
+  }
+  response.sendStatus(204);
+});
+
+/* ===== ADMIN: PROVERBS ===== */
+
+app.get('/api/admin/proverbs', requireAdmin, (_request, response) => {
+  const proverbs = db.prepare('SELECT * FROM proverbs ORDER BY id DESC').all();
+  response.json({ proverbs });
+});
+
+app.post('/api/admin/proverbs', requireAdmin, (request, response) => {
+  const ikwerre = typeof request.body.ikwerre === 'string' ? request.body.ikwerre.trim() : '';
+  const english = typeof request.body.english === 'string' ? request.body.english.trim() : '';
+  const meaning = typeof request.body.meaning === 'string' ? request.body.meaning.trim() : null;
+  const theme = typeof request.body.theme === 'string' ? request.body.theme.trim() : null;
+  if (!ikwerre || !english) {
+    response.status(400).json({ error: 'ikwerre and english are required.' });
+    return;
+  }
+  const now = new Date().toISOString();
+  const result = db.prepare(
+    `INSERT INTO proverbs (ikwerre, english, meaning, theme, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  ).run(ikwerre, english, meaning, theme, now, now);
+  response.status(201).json({
+    proverb: { id: Number(result.lastInsertRowid), ikwerre, english, meaning, theme, created_at: now, updated_at: now },
+  });
+});
+
+app.put('/api/admin/proverbs/:id', requireAdmin, (request, response) => {
+  const id = Number(request.params.id);
+  const ikwerre = typeof request.body.ikwerre === 'string' ? request.body.ikwerre.trim() : undefined;
+  const english = typeof request.body.english === 'string' ? request.body.english.trim() : undefined;
+  const meaning = typeof request.body.meaning === 'string' ? request.body.meaning.trim() : null;
+  const theme = typeof request.body.theme === 'string' ? request.body.theme.trim() : null;
+  const now = new Date().toISOString();
+  const updates = [];
+  const values = [];
+  if (ikwerre !== undefined) { updates.push('ikwerre = ?'); values.push(ikwerre); }
+  if (english !== undefined) { updates.push('english = ?'); values.push(english); }
+  if (meaning !== undefined) { updates.push('meaning = ?'); values.push(meaning); }
+  if (theme !== undefined) { updates.push('theme = ?'); values.push(theme); }
+  updates.push('updated_at = ?'); values.push(now);
+  values.push(id);
+  const result = db.prepare(
+    `UPDATE proverbs SET ${updates.join(', ')} WHERE id = ?`
+  ).run(...values);
+  if (!result.changes) {
+    response.status(404).json({ error: 'Proverb not found.' });
+    return;
+  }
+  response.json({ proverb: { id, updated_at: now } });
+});
+
+app.delete('/api/admin/proverbs/:id', requireAdmin, (request, response) => {
+  const id = Number(request.params.id);
+  const result = db.prepare('DELETE FROM proverbs WHERE id = ?').run(id);
+  if (!result.changes) {
+    response.status(404).json({ error: 'Proverb not found.' });
+    return;
+  }
+  response.sendStatus(204);
 });
 
 app.post('/api/billing/checkout', requireUser, async (request, response, next) => {

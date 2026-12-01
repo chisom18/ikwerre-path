@@ -309,6 +309,90 @@ test('signup, session, and progress endpoints work', async () => {
   assert.equal(adminSummary.summary.activeUsersLast7Days, 2);
   assert.equal(adminSummary.summary.reminderSubscribers, 0);
 
+  const nonAdminUnits = await fetch(`${origin}/api/admin/course-units`, {
+    headers: { Cookie: cookie, Origin: origin },
+  });
+  assert.equal(nonAdminUnits.status, 403);
+
+  const createUnitResponse = await fetch(`${origin}/api/admin/course-units`, {
+    method: 'POST',
+    headers: { ...commonHeaders, Cookie: ownerCookie },
+    body: JSON.stringify({ title: 'Test Course Unit', sortOrder: 10 }),
+  });
+  assert.equal(createUnitResponse.status, 201);
+  const createdUnit = (await createUnitResponse.json()).unit;
+  assert.ok(createdUnit.id);
+
+  const invalidWordResponse = await fetch(`${origin}/api/admin/course-words`, {
+    method: 'POST',
+    headers: { ...commonHeaders, Cookie: ownerCookie },
+    body: JSON.stringify({
+      unitId: 999999,
+      ikwerre: 'Bia',
+      english: 'Come',
+      sortOrder: 1,
+    }),
+  });
+  assert.equal(invalidWordResponse.status, 400);
+
+  const createWordResponse = await fetch(`${origin}/api/admin/course-words`, {
+    method: 'POST',
+    headers: { ...commonHeaders, Cookie: ownerCookie },
+    body: JSON.stringify({
+      unitId: createdUnit.id,
+      ikwerre: 'Bia',
+      english: 'Come',
+      sortOrder: 1,
+    }),
+  });
+  assert.equal(createWordResponse.status, 201);
+  const createdWord = (await createWordResponse.json()).word;
+
+  const publicUnits = await fetch(`${origin}/api/course-units`, {
+    headers: { Origin: origin },
+  });
+  assert.ok((await publicUnits.json()).units.some((unit) => unit.id === createdUnit.id));
+  const publicWords = await fetch(
+    `${origin}/api/course-words?unitId=${createdUnit.id}`,
+    { headers: { Origin: origin } }
+  );
+  assert.deepEqual((await publicWords.json()).words.map((word) => word.english), ['Come']);
+
+  const updateUnitResponse = await fetch(
+    `${origin}/api/admin/course-units/${createdUnit.id}`,
+    {
+      method: 'PUT',
+      headers: { ...commonHeaders, Cookie: ownerCookie },
+      body: JSON.stringify({ title: 'Updated Test Unit', sortOrder: 11 }),
+    }
+  );
+  assert.equal(updateUnitResponse.status, 200);
+  const updateWordResponse = await fetch(
+    `${origin}/api/admin/course-words/${createdWord.id}`,
+    {
+      method: 'PUT',
+      headers: { ...commonHeaders, Cookie: ownerCookie },
+      body: JSON.stringify({ unitId: createdUnit.id, english: 'Arrive', sortOrder: 2 }),
+    }
+  );
+  assert.equal(updateWordResponse.status, 200);
+  const updatedWords = await fetch(
+    `${origin}/api/course-words?unitId=${createdUnit.id}`,
+    { headers: { Origin: origin } }
+  );
+  assert.deepEqual((await updatedWords.json()).words.map((word) => word.english), ['Arrive']);
+
+  const deleteWordResponse = await fetch(
+    `${origin}/api/admin/course-words/${createdWord.id}`,
+    { method: 'DELETE', headers: { Cookie: ownerCookie, Origin: origin } }
+  );
+  assert.equal(deleteWordResponse.status, 204);
+  const deleteUnitResponse = await fetch(
+    `${origin}/api/admin/course-units/${createdUnit.id}`,
+    { method: 'DELETE', headers: { Cookie: ownerCookie, Origin: origin } }
+  );
+  assert.equal(deleteUnitResponse.status, 204);
+
   const pendingSignup = await fetch(`${origin}/api/auth/signup`, {
     method: 'POST',
     headers: commonHeaders,
