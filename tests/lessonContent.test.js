@@ -6,6 +6,7 @@ import {
   selectReviewWords,
   uniqueWordsByIkwerre,
 } from '../src/services/lessonContent.js';
+import { normalizeIkwerreSpelling } from '../src/services/ikwerreGuide.js';
 
 const noShuffle = (items) => [...items];
 const relatedGroups = [
@@ -66,4 +67,28 @@ test('keeps the first canonical entry when Ikwerre spellings repeat', () => {
     words[0],
     words[2],
   ]);
+});
+
+test('preserves dotted-vowel distinctions when normalizing spellings', () => {
+  assert.equal(normalizeIkwerreSpelling('Ọrọ-wụri'), normalizeIkwerreSpelling('Ọrọ wụri'));
+  assert.notEqual(normalizeIkwerreSpelling('e'), normalizeIkwerreSpelling('ẹ'));
+  assert.notEqual(normalizeIkwerreSpelling('i'), normalizeIkwerreSpelling('ị'));
+  assert.notEqual(normalizeIkwerreSpelling('o'), normalizeIkwerreSpelling('ọ'));
+  assert.notEqual(normalizeIkwerreSpelling('u'), normalizeIkwerreSpelling('ụ'));
+  assert.notEqual(normalizeIkwerreSpelling('n'), normalizeIkwerreSpelling('n̄'));
+});
+
+test('keeps dotted-vowel answer options distinct', () => {
+  const words = [
+    ['ẹ', 'A'],
+    ['e', 'B'],
+    ['ọ', 'C'],
+    ['o', 'D'],
+  ];
+
+  const options = createQuizOptions(words[0], 0, words, words, [], noShuffle);
+  assert.equal(options.length, words.length);
+  for (const [ikwerre] of words) {
+    assert.ok(options.includes(ikwerre));
+  }
 });

@@ -9,10 +9,9 @@ export function cleanMeaning(value) {
 function optionTokens(text) {
   return (
     String(text)
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
+      .normalize('NFC')
       .toLowerCase()
-      .match(/[a-z0-9]+/g) || []
+      .match(/[\p{L}\p{M}\p{N}]+/gu) || []
   );
 }
 

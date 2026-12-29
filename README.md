@@ -26,6 +26,16 @@ idempotent and preserves existing records. In the owner admin panel, use
 **Units** and **Words** to manage the course. Changes are saved to the database
 and reloaded into the learning path.
 
+## Ikwerre spelling and pronunciation
+
+The app preserves dotted vowels as distinct letters and shows the supplied IPA
+inventory only as provisional notes; those values have not been checked by ear.
+It does not synthesize Ikwerre speech or use an unrelated system voice as a
+substitute. Audio plays only from clips recorded or imported in Voice studio,
+and those clips are not independently verified. The possible nasalisation
+interpretation of consonant+n sequences stays labeled unconfirmed, and the app
+does not teach tone rules from unmarked text.
+
 ## Paystack Premium
 
 Premium is NGN 3,000, recurring monthly. In the Paystack dashboard:
