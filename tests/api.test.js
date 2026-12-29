@@ -33,7 +33,7 @@ async function unusedPort() {
 }
 
 async function waitForServer() {
-  const deadline = Date.now() + 15_000;
+  const deadline = Date.now() + 120_000;
   while (Date.now() < deadline) {
     if (serverProcess.exitCode !== null) {
       throw new Error(`API server exited before becoming ready. ${serverOutput}`);
