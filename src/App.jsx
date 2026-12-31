@@ -14,6 +14,7 @@ import {
   loadAdminProverbs,
   loadAdminStories,
   loadAdminSummary,
+  loadAdminVoiceReview,
   loadAdminUnits,
   loadAdminWords,
   loadAccountProgress,
@@ -66,8 +67,11 @@ const LANGNAME = 'Ikwerre';
 const U = [];
 let LS = [];
 let ALL = [];
+const courseAudio = new Map();
 
 const foldWord = normalizeIkwerreSpelling;
+const audioKey = (word) =>
+  String(word).normalize('NFC').trim().toLowerCase().replace(/\s+/gu, ' ');
 
 /* ===== Course loading state (loaded from database) ===== */
 let courseLoading = true;
@@ -85,10 +89,14 @@ async function initCourse() {
     const allWords = wordsRes.words || [];
 
     const wordsByUnit = {};
+    courseAudio.clear();
     for (const word of allWords) {
       const uid = word.unit_id;
       if (!wordsByUnit[uid]) wordsByUnit[uid] = [];
       wordsByUnit[uid].push([word.ikwerre, word.english]);
+      if (word.audioUrl) {
+        courseAudio.set(audioKey(word.ikwerre), word.audioUrl);
+      }
     }
 
     const nextUnits = units.map((unit) => ({
@@ -223,6 +231,7 @@ let passwordResetToken = '';
 let accountUser = null;
 const guestAccessEnabled = import.meta.env.DEV;
 let adminSummaryData = null;
+let adminVoiceData = null;
 let adminLoading = false;
 let adminError = '';
 let adminView = 'summary';
@@ -331,20 +340,44 @@ async function aload() {
   }
 }
 
-const canSay = (word) => Boolean(AUD[word]);
-const audioClipStatus = (word) =>
-  AUD[word]
-    ? 'An audio clip is saved on this device; its pronunciation has not been independently confirmed.'
-    : 'No audio clip has been added for this word.';
+const canSay = (word) => Boolean(AUD[word] || courseAudio.has(audioKey(word)));
+const audioClipStatus = (word) => {
+  if (courseAudio.has(audioKey(word))) {
+    return 'Original Ikwerre recording.';
+  }
+  if (AUD[word]) {
+    return 'A recording saved on this device; its pronunciation has not been independently confirmed.';
+  }
+  return 'Audio coming soon.';
+};
+
+function audioControlsMarkup(word, includeSlow = false) {
+  if (!canSay(word)) {
+    return '<p class=mu style="text-align:center">Audio coming soon.</p>';
+  }
+  return `<div class=row><button class=spk data-a=say data-v="${esc(word)}" aria-label="Play recording">🔊</button>${includeSlow ? `<button class=spk style="background:var(--ac);box-shadow:0 4px 0 #c58d12" data-a=slow data-v="${esc(word)}" aria-label="Play recording slowly">🐢</button>` : ''}</div>`;
+}
 
 async function say(word, slow) {
+  const originalUrl = courseAudio.get(audioKey(word));
+  if (originalUrl) {
+    talk();
+    const audio = new Audio(originalUrl);
+    if (slow) audio.playbackRate = 0.7;
+    audio.play().catch((error) => {
+      console.error('Could not play the original Ikwerre recording.', error);
+      toast('Could not play this recording. Please try again.');
+    });
+    return;
+  }
+
   const cachedRecording = AUD[word];
   const recording =
     typeof Blob !== 'undefined' && cachedRecording instanceof Blob
       ? cachedRecording
       : await aget(word);
   if (!recording) {
-    toast('No audio clip is available for this word. Add one in Voice studio.');
+    toast('Audio coming soon.');
     return;
   }
 
@@ -416,13 +449,13 @@ const mas=(m,t,z=64)=>`<div class=mas>${face(m,z)}<div class=bub2>${t}</div></di
 function talk(){document.querySelectorAll('.mf').forEach(e=>{e.classList.add('sp');setTimeout(()=>e.classList.remove('sp'),1100)})}
 function greet(){const n=Object.keys(S.done).length;return mas('happy',n?`Welcome back${S.name?', '+esc(S.name):''}!${S.streak?' '+S.streak+' day streak, keep it going.':' Ready for a few new words?'}`:'Welcome'+(S.name?', '+esc(S.name):'')+'! Tap the glowing star to learn your first words.',72)}
 function studio() {
-  const recordingCount = ALL.filter((word) => AUD[word[0]]).length;
+  const recordingCount = ALL.filter((word) => canSay(word[0])).length;
   return `<div class=lh><button class=x data-a=tab data-v=profile aria-label="Back">←</button><h2 style="margin:0">Voice studio</h2></div>
     <p class=mu>Record a word or import a clip. Clips stay on this device and are not independently checked for pronunciation. ${recordingCount} of ${ALL.length} words have clips.</p>
     ${ALL.map((word) => `<div class=wrow>
       <div><b>${esc(word[0])}</b><div class=mu>${esc(word[1])}</div><div class=mu>${audioClipStatus(word[0])}</div></div>
       <div class=row style="margin:0">
-        <button class=ghost data-a=say data-v="${esc(word[0])}" aria-label="Play saved recording for ${esc(word[0])}">${AUD[word[0]] ? '🔊' : '🔇'}</button>
+        <button class=ghost data-a=say data-v="${esc(word[0])}" aria-label="Play recording for ${esc(word[0])}" ${canSay(word[0]) ? '' : 'disabled'}>${canSay(word[0]) ? '🔊' : '🔇'}</button>
         <button class=ghost data-a=rec data-v="${esc(word[0])}" aria-label="Record ${esc(word[0])}">${recK === word[0] ? '⏹' : '🎙'}</button>
         <label class=ghost style="cursor:pointer">⬆<input type=file accept="audio/*" hidden data-k="${esc(word[0])}"></label>
       </div>
@@ -672,16 +705,16 @@ function ex() {
 
   switch (question.k) {
     case 'teach':
-      return `${mas('happy', 'Study the spelling, then practise at your own pace.')}<h2>New word</h2><div class=big>${esc(question.w[0])}</div><div class=row><button class=spk data-a=say data-v="${esc(question.w[0])}" aria-label="Play saved recording">🔊</button><button class="spk" style="background:var(--ac);box-shadow:0 4px 0 #c58d12" data-a=slow data-v="${esc(question.w[0])}" aria-label="Play saved recording slowly">🐢</button></div><p class=mu style="text-align:center">${esc(audioClipStatus(question.w[0]))}</p><p class=mu style="text-align:center;font-size:20px">${esc(question.w[1])}</p>`;
+      return `${mas('happy', 'Study the spelling, then practise at your own pace.')}<h2>New word</h2><div class=big>${esc(question.w[0])}</div>${audioControlsMarkup(question.w[0], true)}<p class=mu style="text-align:center">${esc(audioClipStatus(question.w[0]))}</p><p class=mu style="text-align:center;font-size:20px">${esc(question.w[1])}</p>`;
     case 'mc':
-      return `<h2>What does “${esc(question.w[0])}” mean?</h2><div class=row><button class=spk data-a=say data-v="${esc(question.w[0])}" aria-label="Play audio">🔊</button></div>${question.o
+      return `<h2>What does “${esc(question.w[0])}” mean?</h2>${audioControlsMarkup(question.w[0])}${question.o
         .map(
           (option) =>
             `<button class="opt ${L.sel === option ? 'sel' : ''}" data-a=pick data-v="${esc(option)}">${esc(option)}</button>`
         )
         .join('')}`;
     case 'listen':
-      return `<h2>Tap what you hear</h2><div class=row><button class=spk data-a=say data-v="${esc(question.w[0])}" aria-label="Play audio">🔊</button><button class=spk style="background:var(--ac);box-shadow:0 4px 0 #c58d12" data-a=slow data-v="${esc(question.w[0])}" aria-label="Play slowly">🐢</button></div>${question.o
+      return `<h2>Tap what you hear</h2>${audioControlsMarkup(question.w[0], true)}${question.o
         .map(
           (option) =>
             `<button class="opt ${L.sel === option ? 'sel' : ''}" data-a=pick data-v="${esc(option)}">${esc(option)}</button>`
@@ -690,7 +723,7 @@ function ex() {
     case 'type':
       return `<h2>Type “${esc(question.w[1])}” in ${LANGNAME}</h2><input class=ti id=ti autocomplete=off autocapitalize=none spellcheck=false placeholder="Your answer">`;
     case 'say':
-      return `${mas('happy', 'Read the written form and practise at your own pace.')}<h2>Practise saying it</h2><div class=big>${esc(question.w[0])}</div><p class=mu style="text-align:center">${esc(audioClipStatus(question.w[0]))}</p><div class=row><button class=spk data-a=say data-v="${esc(question.w[0])}" aria-label="Play saved recording">🔊</button><button class=spk style="background:var(--ac);box-shadow:0 4px 0 #c58d12" data-a=slow data-v="${esc(question.w[0])}" aria-label="Play saved recording slowly">🐢</button></div><p class=mu style="text-align:center">${esc(question.w[1])}</p>`;
+      return `${mas('happy', 'Read the written form and practise at your own pace.')}<h2>Practise saying it</h2><div class=big>${esc(question.w[0])}</div><p class=mu style="text-align:center">${esc(audioClipStatus(question.w[0]))}</p>${audioControlsMarkup(question.w[0], true)}<p class=mu style="text-align:center">${esc(question.w[1])}</p>`;
     case 'order':
       return `<h2>Put \u201c${esc(question.w[1])}\u201d into Ikwerre order</h2><div class=mas>${face('happy', 56)}<div class=bub2 style="flex:1;min-height:48px">${question.pick.length
         ? question.pick
@@ -920,7 +953,7 @@ function fbv() {
       : ['Excellent listening!', 'Nice work!', 'Well done!'][L.i % 3]
     : 'Good try. Take another look.';
 
-  return `<div style="text-align:center;padding-top:28px">${face(feedback.ok?'cheer':'sad',100)}<div style="font-weight:800;color:${feedback.ok?'var(--ok)':'var(--ac)'};text-transform:uppercase">${feedback.ok?'Correct!':'Keep going'}</div><h1 style="margin:6px 0 14px">${heading}</h1>${feedback.ok?`<div class=card style="background:var(--okbg)"><b style="font-size:20px">${word?esc(word[0]):'All matched'}</b> <span class=mu>That\u2019s good!</span></div>${L.sr>=2?`<p style="color:var(--no);font-weight:800">${L.sr} in a row! You\u2019re on fire!</p>`:''}`:`<div class=card><div class=mu style="font-size:12px;text-transform:uppercase">You answered</div><s class=mu style="font-size:18px">${esc(feedback.ua||'\u2014')}</s></div><div class=card style="border-color:var(--ac)"><div class=mu style="font-size:12px;text-transform:uppercase">Best answer</div><b style="font-size:22px">${esc(correctAnswer)}</b></div>`}${word?`<p>\u201c${esc(word[0])}\u201d <button class=ghost data-a=say data-v="${esc(word[0])}" aria-label="Hear">🔊</button> means \u201c${esc(word[1])}\u201d.</p>`:''}</div><div class=ft><button class=btn data-a=next>Continue</button></div>`;
+  return `<div style="text-align:center;padding-top:28px">${face(feedback.ok?'cheer':'sad',100)}<div style="font-weight:800;color:${feedback.ok?'var(--ok)':'var(--ac)'};text-transform:uppercase">${feedback.ok?'Correct!':'Keep going'}</div><h1 style="margin:6px 0 14px">${heading}</h1>${feedback.ok?`<div class=card style="background:var(--okbg)"><b style="font-size:20px">${word?esc(word[0]):'All matched'}</b> <span class=mu>That\u2019s good!</span></div>${L.sr>=2?`<p style="color:var(--no);font-weight:800">${L.sr} in a row! You\u2019re on fire!</p>`:''}`:`<div class=card><div class=mu style="font-size:12px;text-transform:uppercase">You answered</div><s class=mu style="font-size:18px">${esc(feedback.ua||'\u2014')}</s></div><div class=card style="border-color:var(--ac)"><div class=mu style="font-size:12px;text-transform:uppercase">Best answer</div><b style="font-size:22px">${esc(correctAnswer)}</b></div>`}${word?`<p>\u201c${esc(word[0])}\u201d ${canSay(word[0])?`<button class=ghost data-a=say data-v="${esc(word[0])}" aria-label="Hear">🔊</button>`:'<span class=mu>Audio coming soon</span>'} means \u201c${esc(word[1])}\u201d.</p>`:''}</div><div class=ft><button class=btn data-a=next>Continue</button></div>`;
 }
 function lessonView(){
   if (!L.q[L.i]) return fin();
@@ -947,7 +980,7 @@ const topbar = () => {
     ? dailyWords[Math.floor(Date.now() / 864e5) % dailyWords.length]
     : null;
 
-  return `<div class="top dark"><span style="text-align:left;line-height:1.25;cursor:default"><small style="font-size:10px;letter-spacing:.8px;text-transform:uppercase;color:#f2d18a">Today’s word</small><br><b>${word ? esc(word[0]) : 'Course unavailable'}</b>${word ? ` <button data-a=say data-v="${esc(word[0])}" aria-label="Play" style="background:#e29b3b;border:0;border-radius:50%;width:26px;height:26px">🔊</button>` : ''}</span><span class=pr><span data-a=tab data-v=quests>🐚 ${S.cow||0}</span><span data-a=tab data-v=profile>${face('happy',22)} Me</span></span></div>`;
+  return `<div class="top dark"><span style="text-align:left;line-height:1.25;cursor:default"><small style="font-size:10px;letter-spacing:.8px;text-transform:uppercase;color:#f2d18a">Today’s word</small><br><b>${word ? esc(word[0]) : 'Course unavailable'}</b>${word && canSay(word[0]) ? ` <button data-a=say data-v="${esc(word[0])}" aria-label="Play recording" style="background:#e29b3b;border:0;border-radius:50%;width:26px;height:26px">🔊</button>` : ''}</span><span class=pr><span data-a=tab data-v=quests>🐚 ${S.cow||0}</span><span data-a=tab data-v=profile>${face('happy',22)} Me</span></span></div>`;
 };
 let openU=null,allU=false;
 function learn() {
@@ -1044,7 +1077,7 @@ function practice() {
     ? learnedWords
         .map(
           (word) =>
-            `<div class=wrow><div><b>${esc(word[0])}</b><div class=mu>${esc(word[1])}</div><div class=mu>${audioClipStatus(word[0])}</div></div><button class=ghost data-a=say data-v="${esc(word[0])}" aria-label="Play saved recording for ${esc(word[0])}">${AUD[word[0]] ? '🔊' : '🔇'}</button></div>`
+            `<div class=wrow><div><b>${esc(word[0])}</b><div class=mu>${esc(word[1])}</div><div class=mu>${audioClipStatus(word[0])}</div></div><button class=ghost data-a=say data-v="${esc(word[0])}" aria-label="Play recording for ${esc(word[0])}" ${canSay(word[0]) ? '' : 'disabled'}>${canSay(word[0]) ? '🔊' : '🔇'}</button></div>`
         )
         .join('')
     : '<p class=mu>Words you learn will appear here. Audio is played only when a clip has been added.</p>';
@@ -1126,6 +1159,7 @@ function adminNav() {
       <button class="admin-tab ${adminView==='summary'?'on':''}" data-a=adminview data-v=summary>📊 Summary</button>
       <button class="admin-tab ${adminView==='units'?'on':''}" data-a=adminview data-v=units>📚 Units</button>
       <button class="admin-tab ${adminView==='words'?'on':''}" data-a=adminview data-v=words>🔤 Words</button>
+      <button class="admin-tab ${adminView==='voice'?'on':''}" data-a=adminview data-v=voice>🔊 Audio review</button>
       <button class="admin-tab ${adminView==='history'?'on':''}" data-a=adminview data-v=history>📜 History</button>
       <button class="admin-tab ${adminView==='stories'?'on':''}" data-a=adminview data-v=stories>📖 Stories</button>
       <button class="admin-tab ${adminView==='proverbs'?'on':''}" data-a=adminview data-v=proverbs>💬 Proverbs</button>
@@ -1147,6 +1181,7 @@ function adminScreen() {
   if (adminView === 'summary') return adminSummaryScreen();
   if (adminView === 'units') return adminUnitsScreen();
   if (adminView === 'words') return adminWordsScreen();
+  if (adminView === 'voice') return adminVoiceReviewScreen();
   if (adminView === 'history') return adminHistoryScreen();
   if (adminView === 'stories') return adminStoriesScreen();
   if (adminView === 'proverbs') return adminProverbsScreen();
@@ -1159,6 +1194,45 @@ function adminSummaryScreen() {
   return topbar() + adminBackBtn() + adminNav() + `<h2>Owner admin</h2><div class=stats><div class=card><b>${summary.totalUsers||0}</b><span class=mu>Total accounts</span></div><div class=card><b>${summary.activeUsersLast7Days||0}</b><span class=mu>Signed in this week</span></div><div class=card><b>${summary.premiumUsers||0}</b><span class=mu>Premium accounts</span></div><div class=card><b>${summary.reminderSubscribers||0}</b><span class=mu>Reminder subscribers</span></div></div><div class=card><b>Recent accounts</b>${users.length ? `<div class=admin-users>${users.map((user) => `<div class=admin-user><b>${esc(user.name)}</b><span>${esc(user.email)}</span><small class=mu>Joined ${esc(new Date(user.created_at).toLocaleDateString())} · Last sign-in ${user.last_login_at ? esc(new Date(user.last_login_at).toLocaleDateString()) : 'Never'}</small></div>`).join('')}</div>` : '<p class=mu>No accounts yet.</p>'}</div>`;
 }
 
+function adminVoiceReviewScreen() {
+  const voice = adminVoiceData;
+  if (!voice?.assetsAvailable) {
+    return topbar() + adminBackBtn() + adminNav() +
+      '<h2>Audio review</h2><div class=card><p class=mu>Voice assets are not available in this local checkout. Put the supplied voice folder beside the app server to review recordings. The assets are intentionally not committed to Git.</p></div>';
+  }
+
+  const missingItems = voice.missingCourseItems || [];
+  const samples = voice.testSamples || [];
+  const missingList = missingItems.length
+    ? missingItems.map((item) => `
+        <div class=wrow>
+          <div><b>${esc(item.ikwerre)}</b><div class=mu>${esc(item.english)} · ${esc(item.unit_title || '')}</div></div>
+          <span class=mu>Audio coming soon</span>
+        </div>`).join('')
+    : '<p class=mu>Every current course item has a matched recording.</p>';
+  const comparisons = samples.length
+    ? samples.map((sample) => `
+        <div class=card>
+          <b>Test line ${String(sample.id).padStart(3, '0')}</b>
+          <p>${esc(sample.text)}</p>
+          <div class=admin-audio-compare>
+            <div><b>Original recording</b>${sample.referenceUrl
+              ? `<audio controls preload=none src="${esc(sample.referenceUrl)}" aria-label="Original recording for test line ${sample.id}"></audio>`
+              : '<p class=mu>Original recording is missing.</p>'}</div>
+            <div><b>Candidate computer voice · not approved</b>${sample.generatedUrl
+              ? `<audio controls preload=none src="${esc(sample.generatedUrl)}" aria-label="Unapproved candidate for test line ${sample.id}"></audio>`
+              : '<p class=mu>Candidate not generated yet. Use the Colab notebook after training.</p>'}</div>
+          </div>
+        </div>`).join('')
+    : '<p class=mu>No held-out test lines are available.</p>';
+
+  return topbar() + adminBackBtn() + adminNav() +
+    `<h2>Audio review</h2>
+      <div class=card><b>Course audio coverage</b><p class=mu>${voice.courseItems.length - missingItems.length} of ${voice.courseItems.length} current course items use matched original recordings. Missing recordings remain “Audio coming soon.” No generated voice is used in lessons.</p>${missingList}</div>
+      <div class=card><b>Held-out voice comparison</b><p class=mu>${samples.length} lines from test.csv. Compare each original recording with its unapproved candidate when available. This test set is not used for training.</p><p class=mu>No lesson audio will be generated from the candidate unless you approve it.</p></div>
+      ${comparisons}`;
+}
+
 async function loadAdminUnitsData() {
   adminLoading = true;
   adminError = '';
@@ -1168,6 +1242,20 @@ async function loadAdminUnitsData() {
     adminUnits = result.units || [];
   } catch (error) {
     adminError = error.message || 'Could not load units.';
+  } finally {
+    adminLoading = false;
+    render();
+  }
+}
+
+async function loadAdminVoiceReviewData() {
+  adminLoading = true;
+  adminError = '';
+  render();
+  try {
+    adminVoiceData = await loadAdminVoiceReview();
+  } catch (error) {
+    adminError = error.message || 'Could not load voice review.';
   } finally {
     adminLoading = false;
     render();
@@ -1663,7 +1751,7 @@ function onboard() {
   return (
     progressBar +
     mas('happy', `Nice to meet you${S.name ? `, ${esc(S.name)}` : ''}.`) +
-    `<h2>Your first word${S.name?', '+esc(S.name):''}.</h2><p class=mu>Study the spelling and practise at your own pace.</p><div class=card style="border-color:var(--ac)"><b style="font-size:28px">${esc(firstWord[0])}</b><div class=mu>${esc(audioClipStatus(firstWord[0]))}</div><div class=mu>${esc(firstWord[1])}</div><div class=row style="justify-content:flex-start"><button class=spk data-a=say data-v="${esc(firstWord[0])}" aria-label="Play saved recording">${AUD[firstWord[0]] ? '🔊' : '🔇'}</button></div></div><div class=ft><button class=btn data-a=ob>I said it once</button><button class=ghost style="width:100%;margin-top:8px;border:0" data-a=ob>Can\u2019t speak now</button></div>`
+    `<h2>Your first word${S.name?', '+esc(S.name):''}.</h2><p class=mu>Study the spelling and practise at your own pace.</p><div class=card style="border-color:var(--ac)"><b style="font-size:28px">${esc(firstWord[0])}</b><div class=mu>${esc(audioClipStatus(firstWord[0]))}</div><div class=mu>${esc(firstWord[1])}</div>${audioControlsMarkup(firstWord[0])}</div><div class=ft><button class=btn data-a=ob>I said it once</button><button class=ghost style="width:100%;margin-top:8px;border:0" data-a=ob>Can\u2019t speak now</button></div>`
   );
 }
 
@@ -2111,7 +2199,8 @@ function handleClick(event) {
       else if (value === 'words') {
         if (!adminSelectedUnit && adminUnits.length) adminSelectedUnit = adminUnits[0].id;
         loadAdminWordsData(adminSelectedUnit);
-      } else if (value === 'history') loadAdminHistoryData();
+      } else if (value === 'voice') loadAdminVoiceReviewData();
+      else if (value === 'history') loadAdminHistoryData();
       else if (value === 'stories') loadAdminStoriesData();
       else if (value === 'proverbs') loadAdminProverbsData();
       render();

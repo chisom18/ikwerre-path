@@ -30,11 +30,47 @@ and reloaded into the learning path.
 
 The app preserves dotted vowels as distinct letters and shows the supplied IPA
 inventory only as provisional notes; those values have not been checked by ear.
-It does not synthesize Ikwerre speech or use an unrelated system voice as a
-substitute. Audio plays only from clips recorded or imported in Voice studio,
-and those clips are not independently verified. The possible nasalisation
-interpretation of consonant+n sequences stays labeled unconfirmed, and the app
-does not teach tone rules from unmarked text.
+The possible nasalisation interpretation of consonant+n sequences stays
+labeled unconfirmed, and the app does not teach tone rules from unmarked text.
+
+## Recorded audio and voice training
+
+The app plays original clips only when the course spelling matches a recording
+in the supplied voice library. Matching preserves Ikwerre characters and does
+not use fuzzy spelling matches. A single-word clip may come from
+`word_index.json`'s `own_clip`; `heard_in` is not treated as a word recording.
+Items without an original clip show **Audio coming soon**. The app does not use
+system speech or generated audio as a fallback.
+
+Keep the supplied voice files in the local, Git-ignored `voice/` directory.
+The server needs `audio/`, `lessons.json`, `word_index.json`,
+`ikwerre_phrase_audio_manifest.csv`, and `test.csv` there. These files are not
+committed or served wholesale: only recordings matched to current course items
+are public. Held-out `test.csv` references and generated comparison clips are
+available only to the owner in **Profile → Owner tools → Audio review**.
+
+### Train and compare the candidate voice
+
+Training requires a CUDA GPU; this repository includes a Colab workflow rather
+than local training instructions for CPU-only machines:
+
+1. Upload the `audio/` folder, `train.csv`, `test.csv`, and
+   `training/prepare_and_train.py` to `My Drive/IkwerrePathVoice/`. Keep
+   `audio/` directly inside that folder.
+2. Upload `training/ikwerre_vits_colab.ipynb` to Google Colab, select a T4 GPU
+   runtime, and run its cells in order. The notebook uses the 1,410 rows in
+   `train.csv`; the 60 `test.csv` rows stay held out until candidate generation.
+3. Listen to every flagged training clip and check its transcript. Set
+   `AUDIO_REVIEW_CONFIRMED = True` only after that review, then run training.
+   Checkpoints are saved to Drive, but the current workflow does not resume a
+   run automatically after a Colab disconnect.
+4. After training, run the held-out test-generation cell. Extract
+   `generated-test.zip` into the local `voice/generated-test/` directory and
+   compare the candidates with the originals in the owner Audio review page.
+
+The candidate voice is unapproved until you listen and approve it. Missing
+course items remain **Audio coming soon**; this workflow does not generate
+lesson audio. Confirm you have permission to train and use the recordings.
 
 ## Paystack Premium
 

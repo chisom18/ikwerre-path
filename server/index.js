@@ -1,13 +1,18 @@
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
 import helmet from 'helmet';
 import { logger } from './logger.js';
 import { db, getPublicUser } from './db.js';
+import {
+  isCourseAudioAvailable,
+  isTestReferenceAudioAvailable,
+  loadVoiceLibrary,
+} from './voiceLibrary.js';
 
 import {
   createSession,
@@ -38,6 +43,9 @@ const app = express();
 const PORT = Number(process.env.PORT || 3001);
 const MAX_PROGRESS_BYTES = 400_000;
 const frontendDirectory = resolve(dirname(fileURLToPath(import.meta.url)), '../dist');
+const voiceDirectory = resolve(
+  process.env.VOICE_DIR || resolve(dirname(fileURLToPath(import.meta.url)), '../voice')
+);
 const REMINDER_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 function escapeHtml(value) {
@@ -160,6 +168,12 @@ function parseSortOrder(value, fallback = 0) {
   return Number.isSafeInteger(sortOrder) ? sortOrder : null;
 }
 
+function publicVoiceCourseItem(word) {
+  const publicWord = { ...word };
+  delete publicWord.audioFilename;
+  return publicWord;
+}
+
 function sendVerificationEmail(user) {
   const token = createEmailToken(user.id, 'verify_email');
   const url = emailActionUrl('/verify-email', token);
@@ -203,10 +217,68 @@ app.get('/api/course-words', (request, response) => {
   }
   const words = unitId
     ? db.prepare(
-        `SELECT * FROM course_words WHERE unit_id = ? ORDER BY sort_order ASC, id ASC`
+        `SELECT course_words.*, course_units.title AS unit_title
+         FROM course_words JOIN course_units ON course_units.id = course_words.unit_id
+         WHERE unit_id = ? ORDER BY sort_order ASC, course_words.id ASC`
       ).all(Number(unitId))
-    : db.prepare('SELECT * FROM course_words ORDER BY unit_id, sort_order ASC, id ASC').all();
-  response.json({ words });
+    : db.prepare(
+        `SELECT course_words.*, course_units.title AS unit_title
+         FROM course_words JOIN course_units ON course_units.id = course_words.unit_id
+         ORDER BY unit_id, sort_order ASC, course_words.id ASC`
+      ).all();
+  const courseItems = loadVoiceLibrary(voiceDirectory, words).courseItems;
+  response.json({
+    words: courseItems.map(publicVoiceCourseItem),
+  });
+});
+
+app.get('/api/voice/audio/:filename', (request, response, next) => {
+  const filename = request.params.filename;
+  if (!/^[A-Za-z0-9._-]+\.mp3$/u.test(filename)) {
+    response.status(400).json({ error: 'Invalid voice recording filename.' });
+    return;
+  }
+  const courseWords = db.prepare('SELECT ikwerre FROM course_words').all();
+  if (!isCourseAudioAvailable(voiceDirectory, courseWords, filename)) {
+    response.status(404).json({ error: 'Original voice recording was not found.' });
+    return;
+  }
+  const audioPath = join(voiceDirectory, 'audio', filename);
+  response.type('audio/mpeg').sendFile(audioPath, (error) => {
+    if (error) next(error);
+  });
+});
+
+app.get('/api/admin/voice-reference/:filename', requireAdmin, (request, response, next) => {
+  const filename = request.params.filename;
+  if (!/^[A-Za-z0-9._-]+\.mp3$/u.test(filename)) {
+    response.status(400).json({ error: 'Invalid voice recording filename.' });
+    return;
+  }
+  if (!isTestReferenceAudioAvailable(voiceDirectory, filename)) {
+    response.status(404).json({ error: 'Held-out reference recording was not found.' });
+    return;
+  }
+  const audioPath = join(voiceDirectory, 'audio', filename);
+  response.type('audio/mpeg').sendFile(audioPath, (error) => {
+    if (error) next(error);
+  });
+});
+
+app.get('/api/admin/voice-generated/:filename', requireAdmin, (request, response, next) => {
+  const filename = request.params.filename;
+  if (!/^test-\d{3}\.wav$/u.test(filename)) {
+    response.status(400).json({ error: 'Invalid voice recording filename.' });
+    return;
+  }
+  const audioPath = join(voiceDirectory, 'generated-test', filename);
+  if (!existsSync(audioPath)) {
+    response.status(404).json({ error: 'Candidate recording was not found.' });
+    return;
+  }
+  response.type('audio/wav').sendFile(audioPath, (error) => {
+    if (error) next(error);
+  });
 });
 
 app.post('/api/auth/signup', authRateLimit, async (request, response, next) => {
@@ -545,6 +617,19 @@ app.get('/api/admin/summary', requireAdmin, (request, response) => {
       reminderSubscribers,
     },
     recentUsers,
+  });
+});
+
+app.get('/api/admin/voice-review', requireAdmin, (_request, response) => {
+  const courseWords = db.prepare(
+    `SELECT course_words.*, course_units.title AS unit_title
+     FROM course_words JOIN course_units ON course_units.id = course_words.unit_id
+     ORDER BY course_units.sort_order, course_words.sort_order, course_words.id`
+  ).all();
+  const voiceLibrary = loadVoiceLibrary(voiceDirectory, courseWords);
+  response.json({
+    ...voiceLibrary,
+    courseItems: voiceLibrary.courseItems.map(publicVoiceCourseItem),
   });
 });
 

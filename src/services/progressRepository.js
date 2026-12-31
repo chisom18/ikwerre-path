@@ -182,6 +182,10 @@ export async function loadAdminSummary() {
   return request('/api/admin/summary');
 }
 
+export async function loadAdminVoiceReview() {
+  return request('/api/admin/voice-review');
+}
+
 /* ===== PUBLIC: COURSE UNITS & WORDS ===== */
 
 export async function loadCourseUnits() {

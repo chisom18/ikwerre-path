@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -18,6 +18,7 @@ let origin;
 let serverOutput = '';
 let mailServer;
 let mailMessages = [];
+let voiceDirectory;
 
 async function unusedPort() {
   const server = createNetServer();
@@ -49,6 +50,28 @@ async function waitForServer() {
 
 before(async () => {
   dataDirectory = await mkdtemp(join(tmpdir(), 'ikwerre-path-api-'));
+  voiceDirectory = join(dataDirectory, 'voice');
+  await mkdir(join(voiceDirectory, 'audio'), { recursive: true });
+  await mkdir(join(voiceDirectory, 'generated-test'), { recursive: true });
+  await writeFile(
+    join(voiceDirectory, 'lessons.json'),
+    JSON.stringify([{ ik: 'Nda', audio: 'audio/nda.mp3', flags: [] }])
+  );
+  await writeFile(
+    join(voiceDirectory, 'word_index.json'),
+    JSON.stringify({ Nda: { own_clip: null, heard_in: [] } })
+  );
+  await writeFile(
+    join(voiceDirectory, 'ikwerre_phrase_audio_manifest.csv'),
+    'audio_path_in_zip,audio_reference_present\naudio/nda.mp3,true\naudio/extra.mp3,true\n'
+  );
+  await writeFile(join(voiceDirectory, 'test.csv'), 'audio/nda.mp3|Nda\n');
+  await writeFile(join(voiceDirectory, 'audio', 'nda.mp3'), 'original fixture recording');
+  await writeFile(join(voiceDirectory, 'audio', 'extra.mp3'), 'unrelated manifest recording');
+  await writeFile(
+    join(voiceDirectory, 'generated-test', 'test-001.wav'),
+    'candidate fixture recording'
+  );
   const port = await unusedPort();
   const mailPort = await unusedPort();
   origin = `http://127.0.0.1:${port}`;
@@ -88,6 +111,7 @@ before(async () => {
       ...process.env,
       APP_ORIGIN: origin,
       DB_PATH: join(dataDirectory, 'test.sqlite'),
+      VOICE_DIR: voiceDirectory,
       ADMIN_EMAIL: 'owner@example.com',
       EMAIL_FROM: 'Ikwerre Path <test@example.com>',
       HOST: '127.0.0.1',
@@ -132,6 +156,9 @@ after(async () => {
 });
 
 test('signup, session, and progress endpoints work', async () => {
+  const unrelatedVoice = await fetch(`${origin}/api/voice/audio/extra.mp3`);
+  assert.equal(unrelatedVoice.status, 404);
+
   if (existsSync(join(projectRoot, 'dist', 'index.html'))) {
     const frontend = await fetch(origin);
     assert.equal(frontend.status, 200);
@@ -236,6 +263,15 @@ test('signup, session, and progress endpoints work', async () => {
     headers: { Cookie: cookie, Origin: origin },
   });
   assert.equal(nonAdminSummary.status, 403);
+  const nonAdminVoiceReview = await fetch(`${origin}/api/admin/voice-review`, {
+    headers: { Cookie: cookie, Origin: origin },
+  });
+  assert.equal(nonAdminVoiceReview.status, 403);
+  const nonAdminVoiceReference = await fetch(
+    `${origin}/api/admin/voice-reference/nda.mp3`,
+    { headers: { Cookie: cookie, Origin: origin } }
+  );
+  assert.equal(nonAdminVoiceReference.status, 403);
 
   const reminderDb = new DatabaseSync(join(dataDirectory, 'test.sqlite'));
   const unsubscribeToken = reminderDb.prepare(
@@ -308,6 +344,41 @@ test('signup, session, and progress endpoints work', async () => {
   assert.equal(adminSummary.summary.totalUsers, 3);
   assert.equal(adminSummary.summary.activeUsersLast7Days, 2);
   assert.equal(adminSummary.summary.reminderSubscribers, 0);
+  const adminVoiceReview = await fetch(`${origin}/api/admin/voice-review`, {
+    headers: { Cookie: ownerCookie, Origin: origin },
+  });
+  assert.equal(adminVoiceReview.status, 200);
+  const voiceReviewData = await adminVoiceReview.json();
+  assert.ok(Array.isArray(voiceReviewData.courseItems));
+  assert.ok(
+    voiceReviewData.courseItems.every((word) => !('audioFilename' in word))
+  );
+  assert.equal(
+    voiceReviewData.testSamples[0].referenceUrl,
+    '/api/admin/voice-reference/nda.mp3'
+  );
+  assert.equal(
+    voiceReviewData.testSamples[0].generatedUrl,
+    '/api/admin/voice-generated/test-001.wav'
+  );
+  const heldOutReference = await fetch(
+    `${origin}/api/admin/voice-reference/nda.mp3`,
+    { headers: { Cookie: ownerCookie, Origin: origin } }
+  );
+  assert.equal(heldOutReference.status, 200);
+  assert.match(heldOutReference.headers.get('content-type'), /audio\/mpeg/);
+  assert.ok((await heldOutReference.arrayBuffer()).byteLength > 0);
+  const unrelatedReference = await fetch(
+    `${origin}/api/admin/voice-reference/extra.mp3`,
+    { headers: { Cookie: ownerCookie, Origin: origin } }
+  );
+  assert.equal(unrelatedReference.status, 404);
+  const generatedVoice = await fetch(
+    `${origin}/api/admin/voice-generated/test-001.wav`,
+    { headers: { Cookie: ownerCookie, Origin: origin } }
+  );
+  assert.equal(generatedVoice.status, 200);
+  assert.match(generatedVoice.headers.get('content-type'), /audio\/wav/);
 
   const nonAdminUnits = await fetch(`${origin}/api/admin/course-units`, {
     headers: { Cookie: cookie, Origin: origin },
@@ -347,6 +418,17 @@ test('signup, session, and progress endpoints work', async () => {
   });
   assert.equal(createWordResponse.status, 201);
   const createdWord = (await createWordResponse.json()).word;
+  const createRecordedWordResponse = await fetch(`${origin}/api/admin/course-words`, {
+    method: 'POST',
+    headers: { ...commonHeaders, Cookie: ownerCookie },
+    body: JSON.stringify({
+      unitId: createdUnit.id,
+      ikwerre: 'Nda',
+      english: 'Mother',
+      sortOrder: 2,
+    }),
+  });
+  assert.equal(createRecordedWordResponse.status, 201);
 
   const publicUnits = await fetch(`${origin}/api/course-units`, {
     headers: { Origin: origin },
@@ -356,7 +438,16 @@ test('signup, session, and progress endpoints work', async () => {
     `${origin}/api/course-words?unitId=${createdUnit.id}`,
     { headers: { Origin: origin } }
   );
-  assert.deepEqual((await publicWords.json()).words.map((word) => word.english), ['Come']);
+  const publicWordData = (await publicWords.json()).words;
+  assert.deepEqual(publicWordData.map((word) => word.english), ['Come', 'Mother']);
+  assert.equal(publicWordData[0].audioStatus, 'needs_recording');
+  assert.equal(publicWordData[1].audioStatus, 'recorded');
+  assert.equal(publicWordData[1].audioUrl, '/api/voice/audio/nda.mp3');
+  assert.equal('audioFilename' in publicWordData[1], false);
+  const originalVoice = await fetch(`${origin}${publicWordData[1].audioUrl}`);
+  assert.equal(originalVoice.status, 200);
+  assert.match(originalVoice.headers.get('content-type'), /audio\/mpeg/);
+  assert.ok((await originalVoice.arrayBuffer()).byteLength > 0);
 
   const updateUnitResponse = await fetch(
     `${origin}/api/admin/course-units/${createdUnit.id}`,
@@ -380,7 +471,7 @@ test('signup, session, and progress endpoints work', async () => {
     `${origin}/api/course-words?unitId=${createdUnit.id}`,
     { headers: { Origin: origin } }
   );
-  assert.deepEqual((await updatedWords.json()).words.map((word) => word.english), ['Arrive']);
+  assert.deepEqual((await updatedWords.json()).words.map((word) => word.english), ['Arrive', 'Mother']);
 
   const deleteWordResponse = await fetch(
     `${origin}/api/admin/course-words/${createdWord.id}`,

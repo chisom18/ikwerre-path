@@ -965,6 +965,16 @@ button.unit {
   color: #fff;
   border-color: var(--pr);
 }
+.admin-audio-compare {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+.admin-audio-compare audio {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+}
 
 /* Admin list rows */
 .admin-row {
@@ -1000,6 +1010,10 @@ button.unit {
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
+  }
+
+  .admin-audio-compare {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .row {

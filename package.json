@@ -15,7 +15,7 @@
     "seed": "node --env-file-if-exists=.env server/seed.js",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test --test-concurrency=1 tests/api.test.js tests/lessonContent.test.js tests/seed.test.js"
+    "test": "node --test --test-concurrency=1 tests/api.test.js tests/lessonContent.test.js tests/seed.test.js tests/voiceLibrary.test.js"
   },
   "dependencies": {
     "express": "^5.1.0",
